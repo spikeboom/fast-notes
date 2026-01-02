@@ -1,0 +1,123 @@
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
+const fs = require('fs/promises');
+
+// Em CommonJS, __dirname já existe globalmente
+const NOTES_ROOT = path.join(app.getPath('userData'), 'my-fast-notes');
+
+async function ensureRoot() {
+  try {
+    await fs.access(NOTES_ROOT);
+  } catch {
+    await fs.mkdir(NOTES_ROOT, { recursive: true });
+    await fs.writeFile(path.join(NOTES_ROOT, 'content.txt'), 'Bem-vindo ao seu Mural de Notas! Clique em uma nota abaixo ou comece a escrever aqui.');
+  }
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    titleBarStyle: 'hiddenInset',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  // Em desenvolvimento, carrega o servidor do Vite
+  // Nota: Precisamos esperar o Vite subir, mas para simplificar vamos assumir que o usuário roda 'npm run dev' separado ou usamos uma espera simples se falhar.
+  // Para este setup simples, vamos carregar direto.
+  if (!app.isPackaged) {
+    win.loadURL('http://localhost:3000');
+    // Abre o DevTools apenas se quiser debug
+    // win.webContents.openDevTools();
+  } else {
+    // Em produção
+    win.loadFile(path.join(__dirname, 'dist/index.html'));
+  }
+}
+
+app.whenReady().then(async () => {
+  await ensureRoot();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// --- IPC HANDLERS ---
+
+ipcMain.handle('get-notes-root', () => NOTES_ROOT);
+
+ipcMain.handle('read-note', async (event, relativePath = '') => {
+  const fullPath = path.join(NOTES_ROOT, relativePath);
+  
+  // Lê conteúdo do texto
+  let content = '';
+  try {
+    content = await fs.readFile(path.join(fullPath, 'content.txt'), 'utf-8');
+  } catch (e) {
+    content = '';
+  }
+
+  // Lista sub-pastas (sub-notas)
+  let entries = [];
+  try {
+      entries = await fs.readdir(fullPath, { withFileTypes: true });
+  } catch (e) {
+      // Se a pasta não existir (ex: foi apagada externamente), retorna vazio
+      entries = [];
+  }
+
+  const subNotes = await Promise.all(
+    entries
+      .filter(dirent => dirent.isDirectory())
+      .map(async dirent => {
+        const subNotePath = path.join(fullPath, dirent.name);
+        let subContent = '';
+        try {
+          // Pega uma prévia do conteúdo
+          subContent = await fs.readFile(path.join(subNotePath, 'content.txt'), 'utf-8');
+        } catch {}
+        return {
+          name: dirent.name,
+          preview: subContent.slice(0, 100),
+          path: path.join(relativePath, dirent.name)
+        };
+      })
+  );
+
+  return { content, subNotes, currentPath: relativePath };
+});
+
+ipcMain.handle('save-note', async (event, { relativePath, content }) => {
+  const fullPath = path.join(NOTES_ROOT, relativePath);
+  // Garante que a pasta existe antes de salvar o arquivo
+  await fs.mkdir(fullPath, { recursive: true });
+  await fs.writeFile(path.join(fullPath, 'content.txt'), content, 'utf-8');
+  return { success: true };
+});
+
+ipcMain.handle('create-note', async (event, { parentPath, name }) => {
+  // Sanitiza o nome para evitar caracteres inválidos no Windows
+  const safeName = name.replace(/[<>:"/\\|?*]/g, '-').trim();
+  if (!safeName) throw new Error("Nome inválido");
+
+  const fullPath = path.join(NOTES_ROOT, parentPath, safeName);
+  await fs.mkdir(fullPath, { recursive: true });
+  await fs.writeFile(path.join(fullPath, 'content.txt'), '', 'utf-8');
+  return { success: true, path: path.join(parentPath, safeName) };
+});
+
+ipcMain.handle('delete-note', async (event, relativePath) => {
+  const fullPath = path.join(NOTES_ROOT, relativePath);
+  await fs.rm(fullPath, { recursive: true, force: true });
+  return { success: true };
+});
