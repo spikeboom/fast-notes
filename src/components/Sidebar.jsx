@@ -1,10 +1,11 @@
 import React from 'react';
-import { FileText, MessageSquare, Settings } from 'lucide-react';
+import { FileText, MessageSquare, Settings, BarChart3 } from 'lucide-react';
 
 function Sidebar({ activeView, onViewChange }) {
   const items = [
     { id: 'notes', icon: FileText, label: 'Notas' },
-    { id: 'chat', icon: MessageSquare, label: 'Chatbot' }
+    { id: 'chat', icon: MessageSquare, label: 'Chatbot' },
+    { id: 'usage', icon: BarChart3, label: 'Uso' }
   ];
 
   return (

@@ -8,7 +8,7 @@ class AIProvider {
     throw new Error('Method not implemented');
   }
 
-  async generate(prompt, modelId) {
+  async generate(messagesOrPrompt, modelId) {
     throw new Error('Method not implemented');
   }
 }

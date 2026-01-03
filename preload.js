@@ -10,10 +10,14 @@ contextBridge.exposeInMainWorld('api', {
   // AI
   getAIModels: () => ipcRenderer.invoke('get-ai-models'),
   generateAINote: (data) => ipcRenderer.invoke('generate-ai-note', data),
+  generateChatResponse: (data) => ipcRenderer.invoke('generate-chat-response', data),
 
   // Chat
   listChats: () => ipcRenderer.invoke('list-chats'),
   readChat: (id) => ipcRenderer.invoke('read-chat', id),
   saveChat: (data) => ipcRenderer.invoke('save-chat', data),
-  deleteChat: (id) => ipcRenderer.invoke('delete-chat', id)
+  deleteChat: (id) => ipcRenderer.invoke('delete-chat', id),
+
+  // Billing / Usage
+  getUsageSummary: (data) => ipcRenderer.invoke('get-usage-summary', data)
 });

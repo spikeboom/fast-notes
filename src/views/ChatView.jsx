@@ -1,16 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { 
-  Send, 
-  Trash2, 
-  Plus, 
-  MessageSquare, 
-  Bot, 
-  User, 
+import {
+  Send,
+  Trash2,
+  Plus,
+  MessageSquare,
+  Bot,
+  User,
   History,
   Sparkles,
-  ChevronRight
+  ChevronRight,
+  Edit2,
+  Check,
+  X,
+  StopCircle
 } from 'lucide-react';
 
 function ChatView() {
@@ -21,8 +25,11 @@ function ChatView() {
   const [models, setAiModels] = useState([]);
   const [selectedModelId, setSelectedModelId] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  
+  const [editingIndex, setEditingIndex] = useState(null);
+  const [editingContent, setEditingContent] = useState('');
+
   const scrollRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   // Carregar histórico e modelos
   useEffect(() => {
@@ -69,45 +76,41 @@ function ChatView() {
     }
   };
 
-  const handleSend = async (e) => {
-    e.preventDefault();
-    if (!input.trim() || isGenerating) return;
+  const stopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setIsGenerating(false);
+    }
+  };
 
-    const userMsg = { role: 'user', content: input };
-    const newMessages = [...messages, userMsg];
+  const handleSend = async (e, customMessages = null) => {
+    e?.preventDefault();
+    if ((!input.trim() && !customMessages) || isGenerating) return;
+
+    const userMsg = customMessages ? null : { role: 'user', content: input };
+    const newMessages = customMessages || [...messages, userMsg];
     setMessages(newMessages);
     setInput('');
     setIsGenerating(true);
 
+    // Cria AbortController para poder cancelar
+    abortControllerRef.current = new AbortController();
+
     try {
       const modelInfo = models.find(m => m.id === selectedModelId);
-      
-      // Chamada IPC para gerar conteúdo (usamos o mesmo manager)
-      // Nota: No futuro podemos adicionar um handler específico para Chat (com histórico)
-      // Por enquanto, enviamos o prompt formatado com o histórico básico
-      const historyPrompt = newMessages.map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
-      
-      const response = await window.api.generateAINote({
-        parentPath: '_temp', // Não vamos salvar como nota, apenas pegar o texto
-        prompt: historyPrompt,
+
+      // Envia o array completo de mensagens com histórico para a API
+      const botContent = await window.api.generateChatResponse({
+        messages: newMessages,
         provider: modelInfo.provider,
         modelId: selectedModelId
       });
 
-      // Extraímos a resposta (removendo o cabeçalho de prompt que o handler adiciona por padrão)
-      // Ajuste: Vamos criar um handler no main.js só para chat depois se necessário.
-      // Por agora, limpamos o "> Prompt:" se existir.
-      const cleanResponse = response.success ? String(response.path) : "Erro"; 
-      // Oops, generateAINote retorna um PATH. Precisamos de um gerador de TEXTO puro.
-      // Vou adicionar esse handler rapidinho no main.js ou usar um truque.
-      
-      // Ajuste estratégico: Vou chamar o provedor direto via IPC
-      const botContent = await window.api.generateAINote({ 
-          prompt: input, // Simplificando para teste, depois melhoramos o histórico
-          provider: modelInfo.provider,
-          modelId: selectedModelId,
-          onlyText: true // Vou precisar adicionar essa flag no main.js
-      });
+      // Verifica se foi abortado
+      if (abortControllerRef.current?.signal.aborted) {
+        return;
+      }
 
       const assistantMsg = { role: 'assistant', content: botContent };
       const finalMessages = [...newMessages, assistantMsg];
@@ -115,24 +118,54 @@ function ChatView() {
 
       // Salvar chat no histórico
       const chatId = currentChat?.id || Date.now().toString();
+      const firstUserMsg = newMessages.find(m => m.role === 'user')?.content || 'Chat';
       const chatData = {
         id: chatId,
-        title: currentChat?.title || input.slice(0, 30),
+        title: currentChat?.title || firstUserMsg.slice(0, 30),
         model: selectedModelId,
         provider: modelInfo.provider,
         messages: finalMessages,
         createdAt: currentChat?.createdAt || Date.now()
       };
-      
+
       await window.api.saveChat(chatData);
       if (!currentChat) setCurrentChat(chatData);
       refreshChats();
 
     } catch (error) {
+      if (error.name === 'AbortError') {
+        // Request foi cancelado
+        return;
+      }
       setMessages([...newMessages, { role: 'assistant', content: 'Erro: ' + error.message }]);
     } finally {
       setIsGenerating(false);
+      abortControllerRef.current = null;
     }
+  };
+
+  const startEditMessage = (index, content) => {
+    setEditingIndex(index);
+    setEditingContent(content);
+  };
+
+  const cancelEdit = () => {
+    setEditingIndex(null);
+    setEditingContent('');
+  };
+
+  const saveEdit = async (index) => {
+    if (!editingContent.trim()) return;
+
+    // Atualiza a mensagem editada e remove todas as mensagens posteriores
+    const updatedMessages = messages.slice(0, index);
+    updatedMessages.push({ role: 'user', content: editingContent });
+
+    setEditingIndex(null);
+    setEditingContent('');
+
+    // Regenera a resposta com o histórico atualizado
+    await handleSend(null, updatedMessages);
   };
 
   return (
@@ -211,20 +244,60 @@ function ChatView() {
           )}
           
           {messages.map((msg, i) => (
-            <div key={i} className={`flex gap-4 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div key={i} className={`group/message flex gap-4 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               {msg.role === 'assistant' && (
                 <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-600 flex-shrink-0 mt-1">
                   <Bot size={18} />
                 </div>
               )}
-              <div className={`max-w-[80%] rounded-2xl px-4 py-3 ${ 
-                msg.role === 'user' 
-                  ? 'bg-zinc-900 text-white' 
-                  : 'bg-zinc-50 text-zinc-800 border border-zinc-100'
-              }`}>
-                <div className="prose prose-sm max-w-none prose-zinc dark:prose-invert">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
-                </div>
+              <div className="flex flex-col gap-2 max-w-[80%]">
+                {editingIndex === i ? (
+                  <div className="flex flex-col gap-2">
+                    <textarea
+                      value={editingContent}
+                      onChange={(e) => setEditingContent(e.target.value)}
+                      className="w-full rounded-2xl border border-zinc-300 bg-white p-4 shadow-sm focus:outline-none focus:ring-2 focus:ring-zinc-300 resize-none"
+                      rows="3"
+                      autoFocus
+                    />
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={cancelEdit}
+                        className="p-2 text-zinc-500 hover:text-zinc-700 rounded-lg hover:bg-zinc-100 transition-all"
+                      >
+                        <X size={16} />
+                      </button>
+                      <button
+                        onClick={() => saveEdit(i)}
+                        className="p-2 text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-all"
+                      >
+                        <Check size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className={`rounded-2xl px-4 py-3 ${
+                      msg.role === 'user'
+                        ? 'bg-zinc-900 text-white'
+                        : 'bg-zinc-50 text-zinc-800 border border-zinc-100'
+                    }`}>
+                      <div className={`prose prose-sm max-w-none ${
+                        msg.role === 'user' ? 'prose-invert' : 'prose-zinc'
+                      }`}>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                      </div>
+                    </div>
+                    {msg.role === 'user' && !isGenerating && (
+                      <button
+                        onClick={() => startEditMessage(i, msg.content)}
+                        className="self-end opacity-0 group-hover/message:opacity-100 p-1.5 text-zinc-400 hover:text-zinc-600 rounded-lg hover:bg-zinc-100 transition-all text-xs flex items-center gap-1"
+                      >
+                        <Edit2 size={12} /> Editar
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
               {msg.role === 'user' && (
                 <div className="w-8 h-8 rounded-full bg-zinc-900 flex items-center justify-center text-white flex-shrink-0 mt-1">
@@ -247,6 +320,16 @@ function ChatView() {
 
         {/* Input */}
         <div className="p-6 bg-gradient-to-t from-white via-white to-transparent">
+          {isGenerating && (
+            <div className="max-w-3xl mx-auto mb-3 flex justify-center">
+              <button
+                onClick={stopGeneration}
+                className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-full hover:bg-red-600 transition-all shadow-md text-sm font-medium"
+              >
+                <StopCircle size={16} /> Parar geração
+              </button>
+            </div>
+          )}
           <form onSubmit={handleSend} className="max-w-3xl mx-auto relative group">
             <textarea
               rows="1"
@@ -260,8 +343,9 @@ function ChatView() {
                   handleSend(e);
                 }
               }}
+              disabled={isGenerating}
             />
-            <button 
+            <button
               type="submit"
               disabled={!input.trim() || isGenerating}
               className="absolute right-3 bottom-3 p-2 bg-zinc-900 text-white rounded-xl hover:bg-zinc-800 disabled:opacity-30 transition-all active:scale-90 shadow-md"

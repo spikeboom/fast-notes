@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 require('dotenv').config(); // Carrega variáveis de ambiente
 const aiManager = require('./services/ai/aiManager');
 const ChatHandlers = require('./ipc/chatHandlers');
+const { getUsageSummary } = require('./services/billing/usageService');
 
 // Em CommonJS, __dirname já existe globalmente
 const NOTES_ROOT = path.join(app.getPath('userData'), 'my-fast-notes');
@@ -136,7 +137,7 @@ ipcMain.handle('generate-ai-note', async (event, { parentPath, prompt, provider,
   try {
     // 1. Gera o conteúdo via IA
     const content = await aiManager.generate(provider, modelId, prompt);
-    
+
     if (onlyText) return content;
 
     // 2. Cria um título baseado no prompt...
@@ -144,11 +145,11 @@ ipcMain.handle('generate-ai-note', async (event, { parentPath, prompt, provider,
     const safePrompt = prompt.slice(0, 30).replace(/[\r\n\t]/g, ' ').replace(/[<>:"/\\|?*]/g, '').trim();
     const safeName = `AI - ${safePrompt || 'Nova Nota'}`;
     const fileName = `${safeName}-${Date.now()}`; // Timestamp para evitar colisão
-    
+
     // 3. Salva como uma nova nota
     const fullPath = path.join(NOTES_ROOT, parentPath, fileName);
     await fs.mkdir(fullPath, { recursive: true });
-    
+
     // Adiciona o prompt original no topo para contexto
     const fullContent = `> Prompt: ${prompt}\n\n${content}`;
     await fs.writeFile(path.join(fullPath, 'content.txt'), fullContent, 'utf-8');
@@ -160,7 +161,23 @@ ipcMain.handle('generate-ai-note', async (event, { parentPath, prompt, provider,
   }
 });
 
+// Handler específico para chat com histórico de mensagens
+ipcMain.handle('generate-chat-response', async (event, { messages, provider, modelId }) => {
+  try {
+    const content = await aiManager.generate(provider, modelId, messages);
+    return content;
+  } catch (error) {
+    console.error("Erro na geração do chat:", error);
+    throw new Error(error.message);
+  }
+});
+
 ipcMain.handle('list-chats', () => chatHandlers.listChats());
 ipcMain.handle('read-chat', (event, id) => chatHandlers.readChat(id));
 ipcMain.handle('save-chat', (event, data) => chatHandlers.saveChat(data));
 ipcMain.handle('delete-chat', (event, id) => chatHandlers.deleteChat(id));
+
+// --- BILLING / USAGE ---
+ipcMain.handle('get-usage-summary', async (event, { days, provider } = {}) => {
+  return getUsageSummary({ days: days || 30, provider });
+});

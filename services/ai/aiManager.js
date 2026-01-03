@@ -34,11 +34,11 @@ class AIManager {
     return models;
   }
 
-  async generate(providerName, modelId, prompt) {
+  async generate(providerName, modelId, messagesOrPrompt) {
     const provider = this.providers[providerName];
     if (!provider) throw new Error(`Provedor ${providerName} não encontrado.`);
-    
-    return await provider.generate(prompt, modelId);
+
+    return await provider.generate(messagesOrPrompt, modelId);
   }
 }
 
