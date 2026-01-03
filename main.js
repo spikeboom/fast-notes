@@ -1,9 +1,13 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
+require('dotenv').config(); // Carrega variáveis de ambiente
+const aiManager = require('./services/ai/aiManager');
+const ChatHandlers = require('./ipc/chatHandlers');
 
 // Em CommonJS, __dirname já existe globalmente
 const NOTES_ROOT = path.join(app.getPath('userData'), 'my-fast-notes');
+const chatHandlers = new ChatHandlers(NOTES_ROOT);
 
 async function ensureRoot() {
   try {
@@ -121,3 +125,42 @@ ipcMain.handle('delete-note', async (event, relativePath) => {
   await fs.rm(fullPath, { recursive: true, force: true });
   return { success: true };
 });
+
+// --- AI HANDLERS ---
+
+ipcMain.handle('get-ai-models', () => {
+  return aiManager.getAvailableModels();
+});
+
+ipcMain.handle('generate-ai-note', async (event, { parentPath, prompt, provider, modelId, onlyText = false }) => {
+  try {
+    // 1. Gera o conteúdo via IA
+    const content = await aiManager.generate(provider, modelId, prompt);
+    
+    if (onlyText) return content;
+
+    // 2. Cria um título baseado no prompt...
+    // Remove caracteres inválidos E quebras de linha/controle
+    const safePrompt = prompt.slice(0, 30).replace(/[\r\n\t]/g, ' ').replace(/[<>:"/\\|?*]/g, '').trim();
+    const safeName = `AI - ${safePrompt || 'Nova Nota'}`;
+    const fileName = `${safeName}-${Date.now()}`; // Timestamp para evitar colisão
+    
+    // 3. Salva como uma nova nota
+    const fullPath = path.join(NOTES_ROOT, parentPath, fileName);
+    await fs.mkdir(fullPath, { recursive: true });
+    
+    // Adiciona o prompt original no topo para contexto
+    const fullContent = `> Prompt: ${prompt}\n\n${content}`;
+    await fs.writeFile(path.join(fullPath, 'content.txt'), fullContent, 'utf-8');
+
+    return { success: true, path: path.join(parentPath, fileName) };
+  } catch (error) {
+    console.error("Erro na geração de IA:", error);
+    throw new Error(error.message);
+  }
+});
+
+ipcMain.handle('list-chats', () => chatHandlers.listChats());
+ipcMain.handle('read-chat', (event, id) => chatHandlers.readChat(id));
+ipcMain.handle('save-chat', (event, data) => chatHandlers.saveChat(data));
+ipcMain.handle('delete-chat', (event, id) => chatHandlers.deleteChat(id));
