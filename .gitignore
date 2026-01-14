@@ -122,3 +122,19 @@ Thumbs.db
 dist/
 dist-electron/
 release/
+out/
+build/
+
+# Vite
+*.local
+
+# OS files
+.DS_Store
+
+# Editor directories
+.idea/
+.vscode/
+
+# Environment files
+.env.local
+.env.*.local
